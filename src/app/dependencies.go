@@ -1,29 +1,47 @@
 package app
 
 import (
+	"eyesecurity/internal/bhttp"
 	"eyesecurity/src/models"
 	"eyesecurity/src/services/activity"
+	"eyesecurity/src/services/enrichment"
+	enrichmentupstream "eyesecurity/src/upstreams/enrichment"
 	"log/slog"
 )
 
 // Dependencies holds the shared application graph. It is built once per
 // process and injected into the HTTP and background entrypoints.
 type Dependencies struct {
-	DB              *models.DB
-	ActivityService *activity.Service
+	DB                *models.DB
+	ActivityService   *activity.Service
+	EnrichmentService *enrichment.Service
 }
 
 type Options struct {
-	Config *Config
-	DB     *models.DB
-	Logger *slog.Logger
+	Config                  *Config
+	DB                      *models.DB
+	Logger                  *slog.Logger
+	EnrichmentServiceClient bhttp.Client
 }
 
 func BuildDependencies(options Options) Dependencies {
+	enrichmentUpstream := enrichmentupstream.NewUpstream(
+		options.EnrichmentServiceClient,
+		options.Config.Upstreams.Enrichment.BaseURL,
+		options.Config.Upstreams.Enrichment.Authorization,
+		options.Logger,
+	)
 	activityService := activity.NewService(options.DB)
+	enrichmentService := enrichment.NewService(
+		options.Logger,
+		enrichmentUpstream,
+		options.DB,
+		options.Config.Tasks.Enrichment.BatchSize,
+	)
 
 	return Dependencies{
-		DB:              options.DB,
-		ActivityService: activityService,
+		DB:                options.DB,
+		ActivityService:   activityService,
+		EnrichmentService: enrichmentService,
 	}
 }

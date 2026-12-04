@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -41,5 +42,47 @@ func (r *ActivityRow) String() string {
 		r.CreatedUTC.Format(time.DateTime),
 		r.Source,
 		r.Category,
+	}, rowFieldSeparator)
+}
+
+// ParseActivityRow decodes a row previously encoded with ActivityRow.String().
+func ParseActivityRow(row string) (*ActivityRow, error) {
+	fields := strings.SplitN(row, rowFieldSeparator, 6)
+	if len(fields) != 6 {
+		return nil, fmt.Errorf("expected 6 fields, got %d", len(fields))
+	}
+
+	id, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return nil, fmt.Errorf("parse id: %w", err)
+	}
+
+	createdUTC, err := time.Parse(time.DateTime, fields[3])
+	if err != nil {
+		return nil, fmt.Errorf("parse created_utc: %w", err)
+	}
+
+	return &ActivityRow{
+		ID:         id,
+		AssetName:  fields[1],
+		IP:         fields[2],
+		CreatedUTC: createdUTC,
+		Source:     fields[4],
+		Category:   fields[5],
+	}, nil
+}
+
+type EnrichedActivityRow struct {
+	ASN           string
+	Category      string
+	CorrelationID int
+}
+
+// String encodes the enriched row so it can be stored in the enriched_row column.
+func (r *EnrichedActivityRow) String() string {
+	return strings.Join([]string{
+		r.ASN,
+		r.Category,
+		strconv.Itoa(r.CorrelationID),
 	}, rowFieldSeparator)
 }

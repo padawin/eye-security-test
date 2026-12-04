@@ -70,6 +70,15 @@ func newConfig() (*app.Config, error) {
 		return nil, fmt.Errorf("invalid config field import.field_separator: %s, expected single character string", cfg.Import.FieldSeparator)
 	}
 
+	if cfg.Tasks.Enrichment.Enabled {
+		if cfg.Tasks.Enrichment.Interval <= 0 {
+			return nil, fmt.Errorf("invalid config field tasks.enrichment.interval: %d, expected a positive duration", cfg.Tasks.Enrichment.Interval)
+		}
+		if cfg.Tasks.Enrichment.BatchSize <= 0 {
+			return nil, fmt.Errorf("invalid config field tasks.enrichment.batch_size: %d, expected a positive integer", cfg.Tasks.Enrichment.BatchSize)
+		}
+	}
+
 	return cfg, nil
 }
 
@@ -83,12 +92,14 @@ func RunApp(errChan chan error, logger *slog.Logger, cfg *app.Config) (func(), e
 	}
 	db := models.New(dbImpl)
 
+	enrichmentServiceClient := newEnrichmentServiceClient(logger, cfg)
 
 	application := api.NewApplication(context.Background(), logger)
 	deps := app.BuildDependencies(app.Options{
-		Config: cfg,
-		DB:     db,
-		Logger: logger,
+		Config:                  cfg,
+		DB:                      db,
+		Logger:                  logger,
+		EnrichmentServiceClient: enrichmentServiceClient,
 	})
 	err = background.Tasks(application, cfg, deps)
 	if err != nil {
@@ -103,6 +114,22 @@ func RunApp(errChan chan error, logger *slog.Logger, cfg *app.Config) (func(), e
 		application.WaitShutdown()
 		application.Logger.Info("everything is properly stopped")
 	}, nil
+}
+
+func newEnrichmentServiceClient(logger *slog.Logger, cfg *app.Config) *bhttp.ClientImpl {
+	userAgent := cfg.Upstreams.Enrichment.UserAgent
+	if userAgent == "" {
+		userAgent = defaultUserAgent()
+	}
+	httpConfig := bhttp.NewDefaultConfig(userAgent)
+
+	httpConfig.Retry.MaxRetries = cfg.Upstreams.Enrichment.MaxRetries
+	httpConfig.Retry.BackoffFactor = cfg.Upstreams.Enrichment.BackoffFactor
+	return bhttp.NewClient(
+		logger, httpConfig,
+		bhttp.NewPooledClient(httpConfig),
+		bhttp.WithRetry(httpConfig),
+	)
 }
 
 func defaultUserAgent() string {
