@@ -1,0 +1,11 @@
+{
+	"base_url": "http://localhost:4444",
+	"http_port": 4444,
+	"db": {
+		"dsn": "postgres:password@db/eyesecurity?sslmode=disable",
+		"automigrate": true
+	},
+	"import": {
+		"field_separator": ";"
+	}
+}

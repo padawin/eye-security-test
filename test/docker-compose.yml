@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17.2
+    container_name: eyesecurity_db_test
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=eyesecurity_test
+    ports:
+      - 5432:5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      retries: 10
+      start_period: 5s
+      timeout: 5s
+
+  db-init:
+    image: postgres:17.2
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: password
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        if psql -h db -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='eyesecurity_test'" | grep -q 1; then
+          echo "database eyesecurity_test already exists"
+        else
+          psql -h db -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE eyesecurity_test"
+          echo "database eyesecurity_test created"
+        fi
+    restart: "no"

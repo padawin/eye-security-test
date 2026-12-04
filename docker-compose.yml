@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:17.2
+    container_name: eyesecurity_db
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=eyesecurity
+    volumes:
+      - ./postgresql/data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      retries: 10
+      start_period: 5s
+      timeout: 5s
+
+  db-init:
+    image: postgres:17.2
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: password
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        if psql -h db -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='eyesecurity'" | grep -q 1; then
+          echo "database eyesecurity already exists"
+        else
+          psql -h db -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE eyesecurity"
+          echo "database eyesecurity created"
+        fi
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: ./Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      - EYESECURITY_CONFIG_FILE=/usr/src/app/config.json
+      - DEBUG=1
+    ports:
+      - 4444:4444
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./
+          target: /usr/src/app
+          ignore:
+            - .git/
+    command: make build run

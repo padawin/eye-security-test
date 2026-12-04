@@ -1,0 +1,13 @@
+session_name: eyesecurity-env
+windows:
+  - window_name: server
+    layout: tiled
+    panes:
+      - shell_command:
+          - docker compose build
+          - docker compose up --watch
+      - shell_command:
+          - cd test
+          - docker compose up
+  - window_name: dev window
+    focus: true

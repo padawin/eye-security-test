@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"eyesecurity/src/app"
+	"eyesecurity/src/background"
+	"eyesecurity/src/handlers"
+	"eyesecurity/src/models"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
+
+	"eyesecurity/internal/api"
+	"eyesecurity/internal/bhttp"
+	"eyesecurity/internal/database"
+	"eyesecurity/internal/env"
+	"eyesecurity/internal/version"
+
+	"github.com/ilyakaznacheev/cleanenv"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	err := run(logger)
+	if err != nil {
+		trace := string(debug.Stack())
+		logger.Error(err.Error(), "trace", trace)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	cfg, err := newConfig()
+	if err != nil {
+		return err
+	}
+
+	errChan := make(chan error, 1)
+
+	appStop, err := RunApp(errChan, logger, cfg)
+	if err != nil {
+		return err
+	}
+
+	err = WaitForQuitOrError(logger, nil, errChan)
+
+	close(errChan)
+	appStop()
+
+	return err
+}
+
+func buildDB(cfg *app.Config) (database.DB, error) {
+	return database.New(cfg.DB.Dsn, cfg.DB.Automigrate)
+}
+
+func newConfig() (*app.Config, error) {
+	configPath := env.GetString("EYESECURITY_CONFIG_FILE", "")
+	cfg := &app.Config{}
+	err := cleanenv.ReadConfig(configPath, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(cfg.Import.FieldSeparator) != 1 {
+		return nil, fmt.Errorf("invalid config field import.field_separator: %s, expected single character string", cfg.Import.FieldSeparator)
+	}
+
+	return cfg, nil
+}
+
+func RunApp(errChan chan error, logger *slog.Logger, cfg *app.Config) (func(), error) {
+	if os.Getenv("DEBUG") != "" {
+		logger.Warn("Application is starting in debug mode")
+	}
+	dbImpl, err := buildDB(cfg)
+	if err != nil {
+		return nil, err
+	}
+	db := models.New(dbImpl)
+
+
+	application := api.NewApplication(context.Background(), logger)
+	deps := app.BuildDependencies(app.Options{
+		Config: cfg,
+		DB:     db,
+		Logger: logger,
+	})
+	err = background.Tasks(application, cfg, deps)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+
+	go application.ServeHTTP(errChan, cfg.HTTPPort, handlers.Routes(cfg, deps))
+	return func() {
+		defer db.Close()
+		application.Stop()
+		application.WaitShutdown()
+		application.Logger.Info("everything is properly stopped")
+	}, nil
+}
+
+func defaultUserAgent() string {
+	return fmt.Sprintf("eyesecurity/%s", version.Get())
+}
+
+func WaitForQuitOrError(logger *slog.Logger, quitChan chan bool, errChan chan error) error {
+	sigChan := make(chan os.Signal, 1)
+	defer close(sigChan)
+	signal.Notify(sigChan, syscall.SIGTERM, syscall.SIGINT)
+	for {
+		select {
+		case err := <-errChan:
+			logger.Error("An error occurred")
+			return err
+		case <-quitChan:
+			logger.Info("Received quit request")
+			return nil
+		case sig := <-sigChan:
+			logger.Info("Received signal", "signal", sig)
+			return nil
+		}
+	}
+}
