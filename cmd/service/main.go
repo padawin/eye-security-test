@@ -79,6 +79,23 @@ func newConfig() (*app.Config, error) {
 		}
 	}
 
+	if cfg.Tasks.Analytics.Enabled {
+		if cfg.Tasks.Analytics.Interval <= 0 {
+			return nil, fmt.Errorf("invalid config field tasks.analytics.interval: %d, expected a positive duration", cfg.Tasks.Analytics.Interval)
+		}
+		// OpenAPI Constraint: The Analytics Service rejects requests carrying more than 20 items.
+		if cfg.Tasks.Analytics.BatchSize <= 0 || cfg.Tasks.Analytics.BatchSize > 20 {
+			return nil, fmt.Errorf("invalid config field tasks.analytics.batch_size: %d, expected an integer between 1 and 20", cfg.Tasks.Analytics.BatchSize)
+		}
+		if cfg.Upstreams.Analytics.RateLimiter.RPS <= 0 || cfg.Upstreams.Analytics.RateLimiter.Burst <= 0 {
+			return nil, fmt.Errorf(
+				"invalid config fields upstreams.analytics.rate_limiter: rps=%v burst=%d, expected positive values",
+				cfg.Upstreams.Analytics.RateLimiter.RPS,
+				cfg.Upstreams.Analytics.RateLimiter.Burst,
+			)
+		}
+	}
+
 	return cfg, nil
 }
 
@@ -93,6 +110,7 @@ func RunApp(errChan chan error, logger *slog.Logger, cfg *app.Config) (func(), e
 	db := models.New(dbImpl)
 
 	enrichmentServiceClient := newEnrichmentServiceClient(logger, cfg)
+	analyticsServiceClient := newAnalyticsServiceClient(logger, cfg)
 
 	application := api.NewApplication(context.Background(), logger)
 	deps := app.BuildDependencies(app.Options{
@@ -100,6 +118,7 @@ func RunApp(errChan chan error, logger *slog.Logger, cfg *app.Config) (func(), e
 		DB:                      db,
 		Logger:                  logger,
 		EnrichmentServiceClient: enrichmentServiceClient,
+		AnalyticsServiceClient:  analyticsServiceClient,
 	})
 	err = background.Tasks(application, cfg, deps)
 	if err != nil {
@@ -128,6 +147,28 @@ func newEnrichmentServiceClient(logger *slog.Logger, cfg *app.Config) *bhttp.Cli
 	return bhttp.NewClient(
 		logger, httpConfig,
 		bhttp.NewPooledClient(httpConfig),
+		bhttp.WithRetry(httpConfig),
+	)
+}
+
+func newAnalyticsServiceClient(logger *slog.Logger, cfg *app.Config) *bhttp.ClientImpl {
+	userAgent := cfg.Upstreams.Analytics.UserAgent
+	if userAgent == "" {
+		userAgent = defaultUserAgent()
+	}
+	httpConfig := bhttp.NewDefaultConfig(userAgent)
+
+	httpConfig.Retry.MaxRetries = cfg.Upstreams.Analytics.MaxRetries
+	httpConfig.Retry.BackoffFactor = cfg.Upstreams.Analytics.BackoffFactor
+	httpConfig.RateLimiter.RPS = cfg.Upstreams.Analytics.RateLimiter.RPS
+	httpConfig.RateLimiter.Burst = cfg.Upstreams.Analytics.RateLimiter.Burst
+
+	// Rate limiting is applied inside the retry loop so every retry attempt
+	// also waits for a slot in the limiter.
+	return bhttp.NewClient(
+		logger, httpConfig,
+		bhttp.NewPooledClient(httpConfig),
+		bhttp.WithRateLimiting(httpConfig),
 		bhttp.WithRetry(httpConfig),
 	)
 }

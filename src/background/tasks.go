@@ -20,7 +20,12 @@ func Tasks(app *api.Application, apiConfig *app.Config, deps app.Dependencies) e
 		NewEnrichTask(app.Logger, deps.EnrichmentService).Run,
 		time.Second*apiConfig.Tasks.Enrichment.Interval,
 	)
-	// TODO Add task to send enriched rows to analytics
+	app.WithBackgroundTask(
+		apiConfig.Tasks.Analytics.Enabled,
+		AnalyticsTaskKey{},
+		NewAnalyticsTask(app.Logger, deps.AnalyticsService).Run,
+		time.Second*apiConfig.Tasks.Analytics.Interval,
+	)
 	return nil
 }
 

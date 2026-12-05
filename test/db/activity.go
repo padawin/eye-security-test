@@ -96,6 +96,28 @@ func (s *Suite) SetActivityCreatedAt(identifier string, createdAt time.Time) {
 	s.Require().NoError(err)
 }
 
+func (s *Suite) GetActivityErrorDetails(identifier string) (source, message string) {
+	ctx, cancel := context.WithTimeout(context.Background(), test.DbTimeout)
+	defer cancel()
+
+	var errorSource, errorMessage sql.NullString
+	err := s.GetConn().GetContext(
+		ctx,
+		&errorSource,
+		`SELECT error_source::text FROM activity WHERE row_identifier = $1`,
+		identifier,
+	)
+	s.Require().NoError(err)
+	err = s.GetConn().GetContext(
+		ctx,
+		&errorMessage,
+		`SELECT error FROM activity WHERE row_identifier = $1`,
+		identifier,
+	)
+	s.Require().NoError(err)
+	return errorSource.String, errorMessage.String
+}
+
 func (s *Suite) GetActivityEnrichedRow(identifier string) sql.NullString {
 	ctx, cancel := context.WithTimeout(context.Background(), test.DbTimeout)
 	defer cancel()

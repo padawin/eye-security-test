@@ -86,3 +86,38 @@ func (r *EnrichedActivityRow) String() string {
 		strconv.Itoa(r.CorrelationID),
 	}, rowFieldSeparator)
 }
+
+// ParseEnrichedActivityRow decodes a row previously encoded with EnrichedActivityRow.String().
+func ParseEnrichedActivityRow(row string) (*EnrichedActivityRow, error) {
+	fields := strings.SplitN(row, rowFieldSeparator, 3)
+	if len(fields) != 3 {
+		return nil, fmt.Errorf("expected 3 fields, got %d", len(fields))
+	}
+
+	correlationID, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return nil, fmt.Errorf("parse correlation id: %w", err)
+	}
+
+	return &EnrichedActivityRow{
+		ASN:           fields[0],
+		Category:      fields[1],
+		CorrelationID: correlationID,
+	}, nil
+}
+
+// AnalyticsEvent is an enriched activity row in the shape expected by the
+// Analytics Service. It combines the original row (id, asset, ip) with the
+// enrichment result (category, asn, correlation id).
+type AnalyticsEvent struct {
+	ID            int
+	AssetName     string
+	IP            string
+	Category      string
+	ASN           string
+	CorrelationID int
+
+	// RowIdentifier is the activity table primary key. It is used to update the
+	// row delivery status and is never sent to the Analytics Service.
+	RowIdentifier string
+}

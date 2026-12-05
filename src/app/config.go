@@ -18,6 +18,11 @@ type Config struct {
 			Interval  time.Duration `json:"interval"`
 			BatchSize int           `json:"batch_size"`
 		} `json:"enrichment"`
+		Analytics struct {
+			Enabled   bool          `json:"enabled"`
+			Interval  time.Duration `json:"interval"`
+			BatchSize int           `json:"batch_size"`
+		} `json:"analytics"`
 	} `json:"tasks"`
 	Upstreams struct {
 		Enrichment struct {
@@ -27,5 +32,16 @@ type Config struct {
 			BackoffFactor float64 `json:"backoff_factor"`
 			Authorization string  `json:"authorization"`
 		} `json:"enrichment"`
+		Analytics struct {
+			UserAgent     string  `json:"user_agent"`
+			BaseURL       string  `json:"base_url"`
+			MaxRetries    int     `json:"max_retries"`
+			BackoffFactor float64 `json:"backoff_factor"`
+			Authorization string  `json:"authorization"`
+			RateLimiter   struct {
+				RPS   float64 `json:"rps"`
+				Burst int     `json:"burst"`
+			} `json:"rate_limiter"`
+		} `json:"analytics"`
 	} `json:"upstreams"`
 }

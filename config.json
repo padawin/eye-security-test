@@ -13,6 +13,11 @@
 			"enabled": true,
 			"interval": 10,
 			"batch_size": 100
+		},
+		"analytics": {
+			"enabled": true,
+			"interval": 10,
+			"batch_size": 20
 		}
 	},
 	"upstreams": {
@@ -21,6 +26,16 @@
 			"max_retries": 10,
 			"backoff_factor": 1.5,
 			"authorization": "REPLACE ME WITH API KEY"
+		},
+		"analytics": {
+			"base_url": "https://api.heyering.com/",
+			"max_retries": 3,
+			"backoff_factor": 1.5,
+			"authorization": "REPLACE ME WITH API KEY",
+			"rate_limiter": {
+				"rps": 0.1,
+				"burst": 1
+			}
 		}
 	}
 }

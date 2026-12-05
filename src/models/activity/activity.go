@@ -11,12 +11,15 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 var (
 	ErrInvalidBatchSize     = errors.New("batch size must be greater than zero")
 	ErrActivityNotEnriching = errors.New("activity is not in enriching status")
+	ErrActivityNotEnriched  = errors.New("activity is not in enriched status")
 	ErrDecodingActivityRow  = errors.New("decoding activity row")
+	ErrDecodingEnrichedRow  = errors.New("decoding enriched activity row")
 )
 
 type DB struct {
@@ -156,17 +159,127 @@ func (db *DB) SaveEnrichedData(ctx context.Context, id string, data entities.Enr
 	return nil
 }
 
-func (db *DB) MarkRowAsErrored(ctx context.Context, id, errorSource, errorMessage string) error {
+// GetActivityToSendToAnalytics returns up to `batchSize` activity rows that
+// were successfully enriched, decoded into the payload expected by the
+// Analytics Service.
+//
+// There is no intermediate "sending" status in the schema, so rows remain
+// `enriched` until the caller acknowledges the batch. Delivery is therefore
+// at-least-once: if the process crashes after sending but before marking the
+// rows `done`, the same batch is sent again on the next run. The analytics `id`
+// is expected to make ingestion idempotent.
+func (db *DB) GetActivityToSendToAnalytics(ctx context.Context, batchSize int) ([]entities.AnalyticsEvent, error) {
+	if batchSize <= 0 {
+		return nil, berror.New(ErrInvalidBatchSize, fmt.Errorf("received %d", batchSize))
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, database.DefaultTimeout)
+	defer cancel()
+
+	rows, err := db.GetConn().QueryContext(ctx, `
+		SELECT
+			row_identifier, original_row, enriched_row
+		FROM
+			activity
+		WHERE
+			status = 'enriched'
+			AND enriched_row IS NOT NULL
+		ORDER BY
+			updated_at ASC, row_identifier ASC
+		LIMIT $1`,
+		batchSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	events := make([]entities.AnalyticsEvent, 0, batchSize)
+	for rows.Next() {
+		var identifier, originalRow, enrichedRow string
+		if err := rows.Scan(&identifier, &originalRow, &enrichedRow); err != nil {
+			return nil, err
+		}
+
+		activityRow, err := entities.ParseActivityRow(originalRow)
+		if err != nil {
+			return nil, berror.New(ErrDecodingActivityRow, err)
+		}
+		enriched, err := entities.ParseEnrichedActivityRow(enrichedRow)
+		if err != nil {
+			return nil, berror.New(ErrDecodingEnrichedRow, err)
+		}
+
+		events = append(events, entities.AnalyticsEvent{
+			ID:            activityRow.ID,
+			AssetName:     activityRow.AssetName,
+			IP:            activityRow.IP,
+			Category:      enriched.Category,
+			ASN:           enriched.ASN,
+			CorrelationID: enriched.CorrelationID,
+			RowIdentifier: identifier,
+		})
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return events, nil
+}
+
+// MarkRowsAsDone marks the provided activity rows as delivered to the
+// Analytics Service. Only rows still in the `enriched` state are updated.
+func (db *DB) MarkRowsAsDone(ctx context.Context, identifiers []string) error {
+	if len(identifiers) == 0 {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, database.DefaultTimeout)
+	defer cancel()
+
+	result, err := db.GetConn().ExecContext(ctx, `
+		UPDATE activity
+		SET status = 'done', error_source = NULL, error = '', updated_at = NOW()
+		WHERE row_identifier = ANY($1) AND status = 'enriched'`,
+		pq.Array(identifiers),
+	)
+	if err != nil {
+		return err
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != int64(len(identifiers)) {
+		return berror.New(ErrActivityNotEnriched, fmt.Errorf("expected %d rows to be marked done, got %d", len(identifiers), affected))
+	}
+
+	return nil
+}
+
+// MarkRowsAsErrored marks the provided activity rows as failed to deliver to
+// the Analytics Service.
+func (db *DB) MarkRowsAsErrored(ctx context.Context, identifiers []string, errorSource, errorMessage string) error {
+	if len(identifiers) == 0 {
+		return nil
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, database.DefaultTimeout)
 	defer cancel()
 
 	_, err := db.GetConn().ExecContext(ctx, `
 		UPDATE activity
 		SET status = 'error', error_source = $2, error = $3, updated_at = NOW()
-		WHERE row_identifier = $1`,
-		id, errorSource, errorMessage,
+		WHERE row_identifier = ANY($1)`,
+		pq.Array(identifiers), errorSource, errorMessage,
 	)
 	return err
+}
+
+func (db *DB) MarkRowAsErrored(ctx context.Context, id, errorSource, errorMessage string) error {
+	return db.MarkRowsAsErrored(ctx, []string{id}, errorSource, errorMessage)
 }
 
 func (db *DB) RevertRowAsCreated(ctx context.Context, id string) error {
