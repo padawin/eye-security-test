@@ -71,6 +71,12 @@ build:
 run:
 	@go run ./cmd/service/...
 
+## build-cli: build the cmd/cli application
+.PHONY: build-cli
+build-cli:
+	@mkdir -p ./bin
+	@go build -o=./bin/eyesecurity-cli ./cmd/cli/...
+
 # ==================================================================================== #
 # SQL MIGRATIONS
 # ==================================================================================== #
