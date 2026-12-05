@@ -47,7 +47,7 @@ func (s *AnalyticsActivityTestSuite) insertActivity(row entities.ActivityRow) {
 	importID, err := uuid.NewUUID()
 	s.Require().NoError(err)
 
-	err = s.model.InsertActivity(context.Background(), importID, "file", []entities.ActivityRow{row})
+	_, err = s.model.InsertActivity(context.Background(), importID, "file", []entities.ActivityRow{row})
 	s.Require().NoError(err)
 
 	s.T().Cleanup(func() {

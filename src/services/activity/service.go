@@ -31,7 +31,7 @@ var (
 )
 
 type ActivityServiceModel interface {
-	InsertActivity(ctx context.Context, importId uuid.UUID, filename string, rows []entities.ActivityRow) error
+	InsertActivity(ctx context.Context, importId uuid.UUID, filename string, rows []entities.ActivityRow) ([]string, error)
 }
 
 type Service struct {
@@ -75,12 +75,19 @@ func (s *Service) SaveActivityFile(ctx context.Context, fileName string, content
 		return nil, errs, berror.New(ErrSaveActivityFile, ErrInput, ErrInvalidRows)
 	}
 
-	err = s.db.InsertActivity(ctx, importId, fileName, rows)
+	duplicated, err := s.db.InsertActivity(ctx, importId, fileName, rows)
 	if err != nil {
 		return nil, nil, berror.New(ErrSaveActivityFile, err)
 	}
 
-	return &importId, nil, nil
+	errs = make([]string, 0, len(duplicated))
+	if len(duplicated) > 0 {
+		for _, dup := range duplicated {
+			errs = append(errs, fmt.Sprintf("ID %s has already been imported", dup))
+		}
+	}
+
+	return &importId, errs, nil
 }
 
 // createRows is responsible to convert the slice of slices of strings to a slice of structs while validating the

@@ -27,9 +27,9 @@ type DB struct {
 }
 
 // InsertActivity saves the provided activity rows in the database.
-func (db *DB) InsertActivity(ctx context.Context, importId uuid.UUID, fileName string, rows []entities.ActivityRow) error {
+func (db *DB) InsertActivity(ctx context.Context, importId uuid.UUID, fileName string, rows []entities.ActivityRow) ([]string, error) {
 	if len(rows) == 0 {
-		return fmt.Errorf("no rows to save")
+		return nil, fmt.Errorf("no rows to save")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, database.DefaultTimeout)
@@ -39,7 +39,8 @@ func (db *DB) InsertActivity(ctx context.Context, importId uuid.UUID, fileName s
 			activity
 		(import_id, import_file, row_identifier, original_row)
 		VALUES %s
-		ON CONFLICT DO NOTHING`
+		ON CONFLICT (row_identifier) DO NOTHING
+		RETURNING row_identifier`
 
 	values := []interface{}{importId, fileName}
 	placeholders := []string{}
@@ -53,12 +54,36 @@ func (db *DB) InsertActivity(ctx context.Context, importId uuid.UUID, fileName s
 	}
 
 	finalQuery := fmt.Sprintf(query, strings.Join(placeholders, ","))
-	_, err := db.GetConn().ExecContext(ctx, finalQuery, values...)
+	result, err := db.GetConn().QueryContext(ctx, finalQuery, values...)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	defer result.Close()
+
+	return findConflictingRows(rows, result)
+}
+
+func findConflictingRows(originalRows []entities.ActivityRow, result *sql.Rows) ([]string, error) {
+	inserted := make(map[string]struct{}, len(originalRows))
+	for result.Next() {
+		var identifier string
+		if err := result.Scan(&identifier); err != nil {
+			return nil, err
+		}
+		inserted[identifier] = struct{}{}
+	}
+	if err := result.Err(); err != nil {
+		return nil, err
 	}
 
-	return nil
+	var conflicts []string
+	for _, row := range originalRows {
+		if _, ok := inserted[row.Identifier()]; !ok {
+			conflicts = append(conflicts, row.Identifier())
+		}
+	}
+
+	return conflicts, nil
 }
 
 // GetActivityToEnrich fetches `batchSize` of the oldest `created` rows from the activity table,

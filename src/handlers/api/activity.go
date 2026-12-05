@@ -53,7 +53,8 @@ func SaveActivity(app *api.Application, config *app.Config, activityService *act
 		}
 
 		err = response.JSON(w, http.StatusCreated, SaveActivityResponse{
-			ImportID: importId.String(),
+			ImportID:  importId.String(),
+			RowErrors: rowErrors,
 		})
 		if err != nil {
 			app.ServerError(w, r, err)
